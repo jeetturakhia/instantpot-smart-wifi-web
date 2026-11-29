@@ -1,0 +1,37 @@
+# Python environment and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# History database written by the server (has your cooking history)
+*.sqlite3
+*.sqlite3-journal
+*.db
+
+# Secrets: the local key from "instantpot-local provision", env files
+credentials*.json
+.env
+.env.*
+
+# Logs, network captures and probe output (can contain the pot's MAC/serial)
+*.log
+*.pcap
+*.pcapng
+pot_log*.txt
+probe_*.txt
+discover*.txt
+
+# The vendor app; copyrighted, never commit it
+*.apk
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

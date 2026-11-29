@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f2a37">
+<title>Instant Pot</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1b1f24; --muted: #5d6673;
+    --line: #dde1e6; --accent: #2563eb; --danger: #c2261c; --ok: #1a7f37;
+    --warn-bg: #fff4d6; --warn-text: #6b4c00; --chip: #eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11151a; --card: #1a2027; --text: #e6e9ed; --muted: #9aa4b1;
+      --line: #2c343e; --accent: #6b9cff; --danger: #ff6b5e; --ok: #4cc26b;
+      --warn-bg: #3a3014; --warn-text: #f3d589; --chip: #232b34;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 1.35rem; margin: 4px 0 12px; display: flex; align-items: center; gap: 10px; }
+  h2 { font-size: 1rem; margin: 0 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+          padding: 16px; margin-bottom: 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--danger); }
+  .state { font-size: 1.6rem; font-weight: 650; margin: 0; }
+  .sub { color: var(--muted); font-size: .9rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-top: 12px; }
+  .grid div span { display: block; color: var(--muted); font-size: .8rem; }
+  .grid div b { font-weight: 600; }
+  .banner { border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; display: none;
+            background: var(--warn-bg); color: var(--warn-text); }
+  .banner.show { display: block; }
+  .row { display: flex; gap: 10px; }
+  button { font: inherit; border-radius: 10px; border: 1px solid var(--line);
+           background: var(--chip); color: var(--text); padding: 12px 14px;
+           min-height: 48px; flex: 1; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.stop { background: var(--danger); border-color: var(--danger); color: #fff;
+                font-weight: 650; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff;
+                   font-weight: 600; }
+  label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 4px; }
+  select, input[type=number] { width: 100%; font: inherit; padding: 10px; min-height: 44px;
+           border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+           color: var(--text); }
+  .form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 1rem;
+           grid-column: 1 / -1; }
+  .check input { width: 22px; height: 22px; }
+  dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--card);
+           color: var(--text); padding: 18px; max-width: min(420px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  .warn { background: var(--warn-bg); color: var(--warn-text); border-radius: 10px;
+          padding: 10px 12px; margin: 10px 0 14px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; margin-top: 10px; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line);
+           vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .err { color: var(--danger); }
+  #toast { position: fixed; left: 16px; right: 16px; bottom: 16px; max-width: 528px;
+           margin: 0 auto; padding: 12px 14px; border-radius: 10px; background: var(--text);
+           color: var(--bg); display: none; }
+  #toast.show { display: block; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span id="dot" class="dot"></span> Instant Pot</h1>
+
+  <div id="banner" class="banner"></div>
+
+  <section class="card" aria-live="polite">
+    <p class="state" id="state">Connecting…</p>
+    <div class="sub" id="substate">&nbsp;</div>
+    <div class="grid">
+      <div><span>Preset</span><b id="f-preset">–</b></div>
+      <div><span>Lid</span><b id="f-lid">–</b></div>
+      <div><span>Pressure</span><b id="f-pressure">–</b></div>
+      <div><span>Temperature (top / bottom)</span><b id="f-temp">–</b></div>
+      <div><span>Cook time</span><b id="f-cook">–</b></div>
+      <div><span>Keep warm</span><b id="f-warm">–</b></div>
+      <div><span>Delay</span><b id="f-delay">–</b></div>
+      <div><span>Error</span><b id="f-error">–</b></div>
+      <div><span>Timer 1 / Timer 2</span><b id="f-timers">–</b></div>
+      <div><span>Keypad sound</span><b id="f-sound">–</b></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="margin-bottom:10px">
+      <button class="stop" id="btn-stop">Stop / Cancel</button>
+    </div>
+    <div class="row">
+      <button id="btn-sound">Mute</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Start a program</h2>
+    <div class="form">
+      <div><label for="p-preset">Preset</label>
+        <select id="p-preset">
+          {% for p in presets %}<option value="{{ p }}">{{ p.replace('_', ' ').capitalize() }}</option>{% endfor %}
+        </select></div>
+      <div><label for="p-time">Cook time (minutes)</label>
+        <input id="p-time" type="number" min="0" max="1440" step="1" value="10" inputmode="numeric"></div>
+      <div><label for="p-pressure">Pressure</label>
+        <select id="p-pressure">
+          {% for p in pressures %}<option value="{{ p }}">{{ p.capitalize() }}</option>{% endfor %}
+        </select></div>
+      <div><label for="p-adjust">Adjust</label>
+        <select id="p-adjust">
+          {% for a in adjusts %}<option value="{{ a }}">{{ a.capitalize() }}</option>{% endfor %}
+        </select></div>
+      <div><label for="p-delay">Delay start (minutes, optional)</label>
+        <input id="p-delay" type="number" min="0" max="1440" step="1" placeholder="0" inputmode="numeric"></div>
+      <div></div>
+      <label class="check"><input id="p-warm" type="checkbox" checked> Keep warm when done</label>
+    </div>
+    <button class="primary" id="btn-start" style="width:100%">Start…</button>
+  </section>
+
+  <section class="card">
+    <details id="history">
+      <summary>History</summary>
+      <h2 style="margin-top:12px">Commands</h2>
+      <table><thead><tr><th>Time</th><th>Command</th><th>Result</th></tr></thead>
+        <tbody id="h-commands"></tbody></table>
+      <h2 style="margin-top:16px">Status changes</h2>
+      <table><thead><tr><th>Time</th><th>State</th><th>Preset</th><th>Temp</th><th>Lid</th></tr></thead>
+        <tbody id="h-samples"></tbody></table>
+    </details>
+  </section>
+
+  <p class="sub" id="footer"></p>
+</main>
+
+<dialog id="confirm">
+  <h2 style="margin-top:0">Start <span id="c-what"></span>?</h2>
+  <div class="warn"><b>Before you start:</b> make sure there is enough liquid in the inner pot,
+    the lid is on and locked, and the steam release is set correctly.
+    Don't start the pot when nobody is home.</div>
+  <div class="row">
+    <button id="c-cancel">Cancel</button>
+    <button class="primary" id="c-ok">Start</button>
+  </div>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<script>
+const STATES = {
+  standby: "Idle", preparing: "Preheating", delayed_execute: "Delayed start",
+  execute: "Cooking", pressure: "Pressure cooking", half_change: "Changing stage",
+  keep_warm: "Keeping warm", set_sound: "Idle", set_timer: "Idle", set_date: "Idle",
+};
+const $ = (id) => document.getElementById(id);
+const nice = (s) => (s ?? "–").toString().replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+const mins = (m) => m ? (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`) : "–";
+const hhmm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+const clock = (ts) => new Date(ts * 1000).toLocaleString([], {month: "short", day: "numeric",
+                                                              hour: "numeric", minute: "2-digit"});
+let lastStatus = null, busy = false;
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 4000);
+}
+
+function render(snap) {
+  const s = snap.status || {};
+  const have = Object.keys(s).length > 0;
+  $("dot").className = "dot " + (snap.ok ? "ok" : "bad");
+  const banner = $("banner");
+  if (snap.error) {
+    banner.textContent = snap.error + (have && snap.last_ok ? ` Last good reading ${clock(snap.last_ok)}.` : "");
+    banner.classList.add("show");
+  } else banner.classList.remove("show");
+  if (!have) { $("state").textContent = snap.error ? "Not connected" : "Connecting…"; return; }
+  lastStatus = s;
+  $("state").textContent = STATES[s.command_type] || nice(s.command_type);
+  const extra = [];
+  if (s.is_burning) extra.push("Burn warning");
+  if (s.is_saute_heating) extra.push("Sauté heating");
+  if (s.is_yogurt_done) extra.push("Yogurt done");
+  $("substate").textContent = extra.join(" · ") || " ";
+  $("f-preset").textContent = nice(s.preset) + (s.adjust && s.adjust !== "normal" ? ` (${s.adjust})` : "");
+  $("f-lid").textContent = s.lid_is_open ? "Open" : "Closed";
+  $("f-pressure").textContent = (s.is_pressure ? "Pressurised" : "Not pressurised") + ` · set ${s.pressure}`;
+  $("f-temp").textContent = `${s.above_temp} / ${s.below_temp} °C`;
+  $("f-cook").textContent = mins(s.cook_time);
+  $("f-warm").textContent = mins(s.warm_time);
+  $("f-delay").textContent = mins(s.delay_time);
+  $("f-error").textContent = s.error_code === "no_error" ? "None" : nice(s.error_code);
+  $("f-error").className = s.error_code === "no_error" ? "" : "err";
+  $("f-timers").textContent = `${hhmm(s.timer1)} / ${hhmm(s.timer2)}`;
+  $("f-sound").textContent = s.is_muted ? "Muted" : "On";
+  $("btn-sound").textContent = s.is_muted ? "Unmute keypad" : "Mute keypad";
+  $("footer").textContent = `Pot at ${snap.host || "?"} · updated ${new Date(snap.updated * 1000).toLocaleTimeString()}`;
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/status", {cache: "no-store"});
+    render(await r.json());
+  } catch (e) {
+    render({ok: false, status: lastStatus || {}, error: "Can't reach the web server."});
+  }
+}
+
+async function post(path, body) {
+  if (busy) return;
+  busy = true; document.querySelectorAll("button").forEach(b => b.disabled = true);
+  try {
+    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json",
+                                 "X-Pot-Web": "1"}, body: JSON.stringify(body || {})});
+    const data = await r.json();
+    if (!r.ok) toast(data.error || "Command failed."); else { render(data); toast("Sent."); }
+    if ($("history").open) loadHistory();
+  } catch (e) { toast("Can't reach the web server."); }
+  finally { busy = false; document.querySelectorAll("button").forEach(b => b.disabled = false); }
+}
+
+$("btn-stop").onclick = () => post("/api/stop");
+$("btn-sound").onclick = () => post("/api/sound", {enabled: !!(lastStatus && lastStatus.is_muted)});
+
+function presetBody() {
+  return {preset: $("p-preset").value, cook_time: parseInt($("p-time").value || "0", 10),
+          pressure: $("p-pressure").value, adjust: $("p-adjust").value,
+          keep_warm: $("p-warm").checked, delay_time: parseInt($("p-delay").value || "0", 10) || null};
+}
+$("btn-start").onclick = () => {
+  const b = presetBody();
+  if (!(b.cook_time >= 0 && b.cook_time <= 1440)) { toast("Cook time must be 0–1440 minutes."); return; }
+  $("c-what").textContent = `${nice(b.preset)} for ${mins(b.cook_time) === "–" ? "0 min" : mins(b.cook_time)}`
+    + (b.delay_time ? `, starting in ${mins(b.delay_time)}` : "");
+  $("confirm").showModal();
+};
+$("c-cancel").onclick = () => $("confirm").close();
+$("c-ok").onclick = () => { $("confirm").close(); post("/api/preset", {...presetBody(), confirm: true}); };
+
+function cell(text, cls) { const td = document.createElement("td"); td.textContent = text;
+  if (cls) td.className = cls; return td; }
+async function loadHistory() {
+  const h = await (await fetch("/api/history", {cache: "no-store"})).json();
+  const cmds = $("h-commands"); cmds.replaceChildren();
+  for (const c of h.commands) {
+    const tr = document.createElement("tr");
+    const p = c.params || {};
+    const what = c.command === "preset"
+      ? `${nice(p.preset)} ${mins(p.cook_time)}${p.delay_time ? `, delay ${mins(p.delay_time)}` : ""}`
+      : nice(c.command);
+    tr.append(cell(clock(c.ts)), cell(what), cell(c.ok ? "OK" : (c.error || "Failed"), c.ok ? "" : "err"));
+    cmds.append(tr);
+  }
+  if (!h.commands.length) { const tr = document.createElement("tr"); tr.append(cell("No commands yet.")); cmds.append(tr); }
+  const smp = $("h-samples"); smp.replaceChildren();
+  for (const s of h.samples) {
+    const tr = document.createElement("tr");
+    tr.append(cell(clock(s.ts)), cell(STATES[s.command_type] || nice(s.command_type)), cell(nice(s.preset)),
+              cell(`${s.below_temp} °C`), cell(s.lid_is_open ? "Open" : "Closed"));
+    smp.append(tr);
+  }
+}
+$("history").addEventListener("toggle", () => { if ($("history").open) loadHistory(); });
+
+poll();
+setInterval(poll, 3000);
+</script>
+</body>
+</html>

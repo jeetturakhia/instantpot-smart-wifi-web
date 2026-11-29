@@ -1,0 +1,33 @@
+# systemd unit for running the Instant Pot web page on a Raspberry Pi.
+#
+# Install (as the "pi" user, adjust paths if yours differ):
+#   sudo cp deploy/instantpot-web.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now instantpot-web
+#   journalctl -u instantpot-web -f      # follow the log
+#
+# User must be the same account that ran "instantpot-local provision", because
+# the saved local key lives in that user's ~/.config/instantpot-local/.
+
+[Unit]
+Description=Instant Pot local web control
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/instantpot/web
+ExecStart=/home/pi/instantpot/web/.venv/bin/python -m potweb --port 8080
+Restart=on-failure
+RestartSec=10
+# Light hardening; the server only needs its own data and config folders.
+NoNewPrivileges=true
+ProtectSystem=strict
+# This folder must exist before the service starts:
+#   mkdir -p /home/pi/.local/share/instantpot-web
+ReadWritePaths=/home/pi/.local/share/instantpot-web
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

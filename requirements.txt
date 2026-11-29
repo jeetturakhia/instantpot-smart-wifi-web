@@ -1,0 +1,5 @@
+# Web server
+flask>=3.0,<4
+waitress>=3.0,<4
+# The local Instant Pot library. Install it separately from the gkfabs folder:
+#   pip install ../gkfabs
