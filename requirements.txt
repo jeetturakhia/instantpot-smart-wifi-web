@@ -1,5 +1,8 @@
 # Web server
 flask>=3.0,<4
 waitress>=3.0,<4
-# The local Instant Pot library. Install it separately from the gkfabs folder:
-#   pip install ../gkfabs
+
+# The local Instant Pot library (gkfabs/InstantPot), pinned to the tested commit.
+# If you already have a local checkout, you can instead remove this line and run:
+#   pip install path/to/InstantPot
+instantpot-local @ git+https://github.com/gkfabs/InstantPot@2ed2b6bc6800ce4b744f6af30739951cf5ba691a

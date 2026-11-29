@@ -4,7 +4,7 @@ A small web page for controlling a 2018 **Instant Pot Smart WiFi** from any
 phone or computer on your home Wi-Fi, without the discontinued cloud app.
 
 It runs on a Windows PC or a Raspberry Pi and uses the
-[`instantpot-local`](../gkfabs) library to talk to the pot directly over your
+[`instantpot-local`](https://github.com/gkfabs/InstantPot) library (by gkfabs) to talk to the pot directly over your
 local network.
 
 What the page does:
@@ -43,7 +43,8 @@ reset and provisioning again.
 2. **Factory reset:** with the pot in standby, hold the `Pressure Level`
    button (the one with the Wi-Fi symbol) for **at least 10 seconds**. Wait for
    an `Instant_Pot_…` Wi-Fi network to appear.
-3. **Provision:** connect the PC or Pi to the `Instant_Pot_…` network and run
+3. **Provision:** install this app first (section 2), because it also installs
+   the `instantpot-local` command. Then connect the PC or Pi to the `Instant_Pot_…` network and run
    the following command. It asks for your Wi-Fi password without showing it,
    and saves a local key.
    ```
@@ -65,14 +66,14 @@ because the key is saved in that user's profile:
 
 ### Windows (PowerShell)
 
-The `gkfabs` folder must sit next to this `web` folder.
+You need Python 3.10 or newer and Git, because pip downloads the
+`instantpot-local` library from GitHub.
 
 ```powershell
 cd C:\path\to\instantpot\web
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-pip install ..\gkfabs
 python -m potweb
 ```
 
@@ -88,12 +89,11 @@ networks when Windows asks.
 ```bash
 sudo apt install -y python3-venv git
 mkdir -p ~/instantpot && cd ~/instantpot
-# copy or clone the gkfabs and web folders here
+git clone <this repository's URL> web
 cd web
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
-pip install ../gkfabs
 python -m potweb
 ```
 
@@ -110,6 +110,11 @@ journalctl -u instantpot-web -f
 ```
 
 Give the Pi a fixed address on your router, or use `http://<pi-hostname>.local:8080`.
+
+`requirements.txt` pins `instantpot-local` to the commit of
+[gkfabs/InstantPot](https://github.com/gkfabs/InstantPot) this app was tested
+with. If you already have a local checkout of that library, remove its line
+from `requirements.txt` and run `pip install path/to/InstantPot` instead.
 
 ### Options
 
@@ -140,6 +145,6 @@ something changes, and at least once a minute otherwise.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE). This project builds on the
-`instantpot-local` library (gkfabs), which is licensed under GPL-3.0, so this
+[`instantpot-local`](https://github.com/gkfabs/InstantPot) library by gkfabs, which is licensed under GPL-3.0, so this
 web app uses the same license. It isn't affiliated with or endorsed by Instant
 Brands or Midea.
