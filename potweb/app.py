@@ -79,21 +79,54 @@ def create_app(service: PotService) -> Flask:
             return jsonify(error="Send {\"enabled\": true|false}."), 400
         return run(service.set_sound, body["enabled"])
 
+    def preset_fields(body):
+        return dict(preset=str(body.get("preset", "")),
+                    cook_time=int(body.get("cook_time", 0)),
+                    pressure=str(body.get("pressure", "high")),
+                    adjust=str(body.get("adjust", "normal")),
+                    keep_warm=bool(body.get("keep_warm", False)))
+
+    def optional_int(value):
+        return None if value in (None, "") else int(value)
+
     @app.post("/api/preset")
     def preset():
         body = request.get_json(silent=True) or {}
         if body.get("confirm") is not True:
             return jsonify(error="Start must be confirmed."), 400
         try:
-            cook_time = int(body.get("cook_time", 0))
-            delay = body.get("delay_time")
-            delay = int(delay) if delay not in (None, "", 0, "0") else None
+            fields = preset_fields(body)
         except (TypeError, ValueError):
             return jsonify(error="Times must be whole minutes."), 400
-        return run(service.start_preset, preset=str(body.get("preset", "")),
-                   cook_time=cook_time, pressure=str(body.get("pressure", "high")),
-                   adjust=str(body.get("adjust", "normal")),
-                   keep_warm=bool(body.get("keep_warm", False)), delay_time=delay)
+        return run(service.start_preset, **fields)
+
+    @app.get("/api/schedules")
+    def schedules():
+        return jsonify(service.schedules())
+
+    @app.post("/api/schedules")
+    def add_schedule():
+        body = request.get_json(silent=True) or {}
+        if body.get("confirm") is not True:
+            return jsonify(error="Schedule must be confirmed."), 400
+        try:
+            fields = preset_fields(body)
+            extra = dict(mode=str(body.get("mode", "in")),
+                         start_in=optional_int(body.get("start_in")),
+                         ready_at=body.get("ready_at") or None,
+                         preheat=optional_int(body.get("preheat")))
+        except (TypeError, ValueError):
+            return jsonify(error="Times must be whole minutes."), 400
+        try:
+            return jsonify(service.schedule_start(**fields, **extra))
+        except PotError as exc:
+            return jsonify(error=str(exc)), 400
+
+    @app.post("/api/schedules/<int:schedule_id>/cancel")
+    def cancel_schedule(schedule_id):
+        if not service.cancel_schedule(schedule_id):
+            return jsonify(error="That schedule isn't pending any more."), 409
+        return jsonify(service.schedules())
 
     return app
 

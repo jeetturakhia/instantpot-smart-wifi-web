@@ -64,6 +64,24 @@
            vertical-align: top; }
   th { color: var(--muted); font-weight: 500; }
   .err { color: var(--danger); }
+  .full { grid-column: 1 / -1; }
+  .row > div { flex: 1; min-width: 0; }
+  input[type=time] { width: 100%; font: inherit; padding: 10px; min-height: 44px;
+           border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+           color: var(--text); }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; min-height: 44px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+  .quick { margin-top: 10px; flex-wrap: wrap; }
+  .quick button { min-height: 40px; padding: 8px 10px; }
+  .plan { margin: 0; color: var(--muted); font-size: .92rem; min-height: 1.2em; }
+  .plan b { color: var(--text); }
+  .sched { display: flex; justify-content: space-between; align-items: center; gap: 10px;
+           padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .sched:last-child { border-bottom: 0; }
+  .sched button { flex: 0 0 auto; min-height: 40px; }
+  [hidden] { display: none !important; }
   #toast { position: fixed; left: 16px; right: 16px; bottom: 16px; max-width: 528px;
            margin: 0 auto; padding: 12px 14px; border-radius: 10px; background: var(--text);
            color: var(--bg); display: none; }
@@ -119,12 +137,45 @@
         <select id="p-adjust">
           {% for a in adjusts %}<option value="{{ a }}">{{ a.capitalize() }}</option>{% endfor %}
         </select></div>
-      <div><label for="p-delay">Delay start (minutes, optional)</label>
-        <input id="p-delay" type="number" min="0" max="1440" step="1" placeholder="0" inputmode="numeric"></div>
-      <div></div>
       <label class="check"><input id="p-warm" type="checkbox" checked> Keep warm when done</label>
+      <div class="full">
+        <label>When</label>
+        <div class="seg" role="radiogroup" aria-label="When to start">
+          <button type="button" data-mode="now" class="on">Now</button>
+          <button type="button" data-mode="in">Start in</button>
+          <button type="button" data-mode="ready_by">Ready by</button>
+        </div>
+      </div>
+      <div class="full" id="w-in" hidden>
+        <div class="row" style="align-items:flex-end">
+          <div><label for="p-in-h">Hours</label>
+            <input id="p-in-h" type="number" min="0" max="24" step="1" value="1" inputmode="numeric"></div>
+          <div><label for="p-in-m">Minutes</label>
+            <input id="p-in-m" type="number" min="0" max="59" step="5" value="0" inputmode="numeric"></div>
+        </div>
+        <div class="row quick">
+          <button type="button" data-add="30">+30 min</button>
+          <button type="button" data-add="60">+1 h</button>
+          <button type="button" data-add="120">+2 h</button>
+          <button type="button" data-add="0">Clear</button>
+        </div>
+      </div>
+      <div class="full" id="w-ready" hidden>
+        <div class="row">
+          <div><label for="p-ready">Ready by</label>
+            <input id="p-ready" type="time" value="18:00"></div>
+          <div><label for="p-preheat">Heat-up allowance (min)</label>
+            <input id="p-preheat" type="number" min="0" max="60" step="5" value="15" inputmode="numeric"></div>
+        </div>
+      </div>
+      <p class="full plan" id="plan"></p>
     </div>
     <button class="primary" id="btn-start" style="width:100%">Start…</button>
+  </section>
+
+  <section class="card" id="sched-card" hidden>
+    <h2>Scheduled</h2>
+    <div id="sched-list"></div>
   </section>
 
   <section class="card">
@@ -147,6 +198,11 @@
   <div class="warn"><b>Before you start:</b> make sure there is enough liquid in the inner pot,
     the lid is on and locked, and the steam release is set correctly.
     Don't start the pot when nobody is home.</div>
+  <div class="warn" id="c-food" hidden><b>Food safety:</b> the food will sit in the pot at room
+    temperature until <span id="c-start"></span>. Perishable food (meat, fish, dairy, eggs, cooked
+    leftovers) shouldn't sit out for more than 2 hours, or 1 hour in a hot kitchen. For longer
+    delays use shelf-stable ingredients such as dry rice, grains or beans and water.
+    This laptop or Pi must stay on and awake: it sends the start command, not the pot.</div>
   <div class="row">
     <button id="c-cancel">Cancel</button>
     <button class="primary" id="c-ok">Start</button>
@@ -231,20 +287,125 @@ async function post(path, body) {
 $("btn-stop").onclick = () => post("/api/stop");
 $("btn-sound").onclick = () => post("/api/sound", {enabled: !!(lastStatus && lastStatus.is_muted)});
 
+// ---- start form: now / start in / ready by --------------------------------
+const NO_PREHEAT = ["slow_cook", "saute", "yogurt", "keep_warm"];
+let mode = "now";
+const num = (id) => parseInt($(id).value || "0", 10) || 0;
+const hm = (d) => d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+const dayword = (d) => d.toDateString() === new Date().toDateString() ? "today" : "tomorrow";
+
+document.querySelectorAll(".seg button").forEach(b => b.onclick = () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll(".seg button").forEach(x => x.classList.toggle("on", x === b));
+  $("w-in").hidden = mode !== "in"; $("w-ready").hidden = mode !== "ready_by";
+  $("btn-start").textContent = mode === "now" ? "Start…" : "Schedule…";
+  updatePlan();
+});
+document.querySelectorAll(".quick button").forEach(b => b.onclick = () => {
+  const add = +b.dataset.add;
+  const total = add ? Math.min(1440, num("p-in-h") * 60 + num("p-in-m") + add) : 0;
+  $("p-in-h").value = Math.floor(total / 60); $("p-in-m").value = total % 60;
+  updatePlan();
+});
+$("p-preset").addEventListener("change", () => {
+  $("p-preheat").value = NO_PREHEAT.includes($("p-preset").value) ? 0 : 15; updatePlan();
+});
+["p-time", "p-in-h", "p-in-m", "p-ready", "p-preheat"].forEach(id => $(id).addEventListener("input", updatePlan));
+
 function presetBody() {
-  return {preset: $("p-preset").value, cook_time: parseInt($("p-time").value || "0", 10),
-          pressure: $("p-pressure").value, adjust: $("p-adjust").value,
-          keep_warm: $("p-warm").checked, delay_time: parseInt($("p-delay").value || "0", 10) || null};
+  const b = {preset: $("p-preset").value, cook_time: num("p-time"),
+             pressure: $("p-pressure").value, adjust: $("p-adjust").value,
+             keep_warm: $("p-warm").checked};
+  if (mode === "in") Object.assign(b, {mode, start_in: num("p-in-h") * 60 + num("p-in-m")});
+  if (mode === "ready_by") Object.assign(b, {mode, ready_at: $("p-ready").value, preheat: num("p-preheat")});
+  return b;
 }
+
+// Preview only; the server recomputes with its own clock when you confirm.
+function planTimes() {
+  const now = new Date(), cook = num("p-time");
+  const heat = NO_PREHEAT.includes($("p-preset").value) ? 0 : 15;
+  if (mode === "in") {
+    const start = new Date(now.getTime() + (num("p-in-h") * 60 + num("p-in-m")) * 60000);
+    return {start, ready: new Date(start.getTime() + (cook + heat) * 60000)};
+  }
+  if (mode === "ready_by") {
+    const [h, m] = ($("p-ready").value || "0:0").split(":").map(Number);
+    const ready = new Date(now); ready.setHours(h, m, 0, 0);
+    if (ready <= now) ready.setDate(ready.getDate() + 1);
+    return {start: new Date(ready.getTime() - (cook + num("p-preheat")) * 60000), ready};
+  }
+  return null;
+}
+function updatePlan() {
+  const t = planTimes(), el = $("plan");
+  if (!t) { el.textContent = ""; return; }
+  if (t.start <= new Date()) { el.innerHTML = "<b>Too soon</b> – that would need to start in the past."; return; }
+  el.innerHTML = `Starts <b>${hm(t.start)} ${dayword(t.start)}</b> · ready about <b>${hm(t.ready)}</b>`;
+}
+
 $("btn-start").onclick = () => {
   const b = presetBody();
   if (!(b.cook_time >= 0 && b.cook_time <= 1440)) { toast("Cook time must be 0–1440 minutes."); return; }
-  $("c-what").textContent = `${nice(b.preset)} for ${mins(b.cook_time) === "–" ? "0 min" : mins(b.cook_time)}`
-    + (b.delay_time ? `, starting in ${mins(b.delay_time)}` : "");
+  if (mode === "in" && !(b.start_in >= 1 && b.start_in <= 1440)) { toast("Start-in must be 1 minute to 24 hours."); return; }
+  const t = planTimes();
+  if (t && t.start <= new Date()) { toast("Too soon – pick a later ready time."); return; }
+  $("c-what").textContent = `${nice(b.preset)} for ${b.cook_time} min` +
+    (t ? `, starting ${hm(t.start)} ${dayword(t.start)}` : "");
+  $("c-food").hidden = !t;
+  if (t) $("c-start").textContent = `${hm(t.start)} ${dayword(t.start)}`;
+  $("c-ok").textContent = t ? "Schedule" : "Start";
   $("confirm").showModal();
 };
 $("c-cancel").onclick = () => $("confirm").close();
-$("c-ok").onclick = () => { $("confirm").close(); post("/api/preset", {...presetBody(), confirm: true}); };
+$("c-ok").onclick = async () => {
+  $("confirm").close();
+  const body = {...presetBody(), confirm: true};
+  if (mode === "now") return post("/api/preset", body);
+  try {
+    const r = await fetch("/api/schedules", {method: "POST", headers: {"Content-Type": "application/json",
+                          "X-Pot-Web": "1"}, body: JSON.stringify(body)});
+    const data = await r.json();
+    if (!r.ok) toast(data.error || "Couldn't schedule."); else
+      toast(`Scheduled: starts ${hm(new Date(data.start_ts * 1000))}, ready about ${hm(new Date(data.ready_ts * 1000))}.`);
+  } catch (e) { toast("Can't reach the web server."); }
+  loadSchedules();
+};
+
+// ---- scheduled starts -----------------------------------------------------
+const SCHED_STATES = {started: "Started", failed: "Didn't start", missed: "Missed", cancelled: "Cancelled"};
+async function loadSchedules() {
+  let s;
+  try { s = await (await fetch("/api/schedules", {cache: "no-store"})).json(); } catch (e) { return; }
+  const list = $("sched-list"); list.replaceChildren();
+  const recent = s.recent.filter(x => x.state !== "cancelled" && (s.now - (x.done_ts || x.start_ts)) < 12 * 3600);
+  $("sched-card").hidden = !s.pending.length && !recent.length;
+  for (const x of s.pending) {
+    const row = document.createElement("div"); row.className = "sched";
+    const left = document.createElement("div");
+    const start = new Date(x.start_ts * 1000);
+    left.innerHTML = `<b></b><div class="sub"></div>`;
+    left.querySelector("b").textContent = `${nice(x.params.preset)}, ${x.params.cook_time} min`;
+    left.querySelector(".sub").textContent =
+      `Starts ${hm(start)} ${dayword(start)} · ready about ${hm(new Date(x.ready_ts * 1000))}`;
+    const btn = document.createElement("button"); btn.textContent = "Cancel";
+    btn.onclick = async () => {
+      const r = await fetch(`/api/schedules/${x.id}/cancel`, {method: "POST", headers: {"X-Pot-Web": "1"}});
+      toast(r.ok ? "Scheduled start cancelled." : ((await r.json()).error || "Couldn't cancel."));
+      loadSchedules();
+    };
+    row.append(left, btn); list.append(row);
+  }
+  for (const x of recent) {
+    const row = document.createElement("div"); row.className = "sched";
+    const left = document.createElement("div");
+    left.innerHTML = `<b></b><div class="sub"></div>`;
+    left.querySelector("b").textContent = `${SCHED_STATES[x.state] || x.state}: ${nice(x.params.preset)}`;
+    left.querySelector(".sub").textContent = `${clock(x.start_ts)}${x.error ? " · " + x.error : ""}`;
+    if (x.state !== "started") left.querySelector("b").className = "err";
+    row.append(left); list.append(row);
+  }
+}
 
 function cell(text, cls) { const td = document.createElement("td"); td.textContent = text;
   if (cls) td.className = cls; return td; }
@@ -271,8 +432,9 @@ async function loadHistory() {
 }
 $("history").addEventListener("toggle", () => { if ($("history").open) loadHistory(); });
 
-poll();
+poll(); loadSchedules();
 setInterval(poll, 3000);
+setInterval(() => { loadSchedules(); updatePlan(); }, 15000);
 </script>
 </body>
 </html>

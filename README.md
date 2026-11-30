@@ -15,6 +15,9 @@ What the page does:
 - Has **Stop / Cancel** and **Mute / Unmute** buttons.
 - Starts a cooking preset with a cook time. Every start goes through a
   confirmation dialog that reminds you to check the liquid, the lid and the steam release.
+- Schedules a start for later, either **Start in** a set time (with +30 min,
+  +1 h and +2 h buttons) or **Ready by** a time of day. The pot's clock
+  doesn't need to be set (see [Scheduled starts](#scheduled-starts)).
 - Keeps a history (SQLite) of commands sent and status changes, viewable on
   the page.
 - Finds the pot by discovery at startup, and finds it again if its IP changes.
@@ -130,6 +133,37 @@ from `requirements.txt` and run `pip install path/to/InstantPot` instead.
 
 The database keeps 30 days of history. Status samples are saved when
 something changes, and at least once a minute otherwise.
+
+## Scheduled starts
+
+The pot has its own "Delay Start" setting, but it holds a **time of day on the
+pot's clock**. The original app filled it from a clock-time picker that
+defaulted to 7:30 am, so it only works when the pot's clock is set right. This
+app never uses it.
+
+Instead, the **server** keeps the schedule in its database, using the clock of
+the laptop or Pi. At the start time it sends an ordinary "start now" command.
+As a result:
+
+- The pot's clock never matters.
+- The laptop or Pi must be **on, awake and running the server** at the start
+  time. A Pi is ideal; a laptop that goes to sleep will miss it.
+- A schedule survives a server restart. If the server notices a start more
+  than 10 minutes late (for example, because it was off), it marks the start
+  **missed** and doesn't cook late.
+- A start is only sent when the pot reports that it's idle. If the pot is
+  already running, the scheduled start is skipped and marked "didn't start".
+  If the pot can't be reached, the server keeps retrying for those 10 minutes.
+- Only one start can be scheduled at a time, up to 24 hours ahead.
+- **Ready by** works backwards from the time you pick: the cook time plus a
+  heat-up allowance. The allowance defaults to 15 minutes for pressure
+  programs and 0 for slow cook, sauté, yogurt and keep warm. Pressure release
+  time isn't included, so add a few minutes if you use natural release.
+
+**Food safety:** perishable food (meat, fish, dairy, eggs, cooked leftovers)
+shouldn't sit at room temperature for more than 2 hours, or 1 hour in a hot
+kitchen. For longer delays use shelf-stable ingredients such as dry rice,
+grains or beans.
 
 ## Troubleshooting
 

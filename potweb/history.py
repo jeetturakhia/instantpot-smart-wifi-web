@@ -30,7 +30,21 @@ CREATE TABLE IF NOT EXISTS commands (
     error TEXT
 );
 CREATE INDEX IF NOT EXISTS commands_ts ON commands(ts);
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY,
+    created_ts REAL NOT NULL,
+    start_ts REAL NOT NULL,
+    ready_ts REAL NOT NULL,
+    params TEXT NOT NULL,
+    state TEXT NOT NULL,          -- pending, started, failed, missed, cancelled
+    done_ts REAL,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS schedules_state ON schedules(state, start_ts);
 """
+
+SCHEDULE_COLUMNS = ("id", "created_ts", "start_ts", "ready_ts", "params",
+                    "state", "done_ts", "error")
 
 
 class History:
@@ -52,6 +66,8 @@ class History:
         with self._lock, self._db:
             self._db.execute("DELETE FROM status_samples WHERE ts < ?", (cutoff,))
             self._db.execute("DELETE FROM commands WHERE ts < ?", (cutoff,))
+            self._db.execute("DELETE FROM schedules WHERE state != 'pending' "
+                             "AND start_ts < ?", (cutoff,))
 
     def record_status(self, status: dict[str, Any]):
         """Store a sample when something changed, or once a minute otherwise."""
@@ -74,6 +90,46 @@ class History:
                 "VALUES (?, ?, ?, ?, ?)",
                 (time.time(), command, json.dumps(params, sort_keys=True),
                  int(ok), error))
+
+    # -- scheduled starts --------------------------------------------------
+    def _schedule_rows(self, where: str, args: tuple = ()) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {', '.join(SCHEDULE_COLUMNS)} FROM schedules {where}",
+                args).fetchall()
+        out = []
+        for row in rows:
+            item = dict(zip(SCHEDULE_COLUMNS, row))
+            item["params"] = json.loads(item["params"])
+            out.append(item)
+        return out
+
+    def add_schedule(self, start_ts: float, ready_ts: float,
+                     params: dict[str, Any]) -> int:
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "INSERT INTO schedules (created_ts, start_ts, ready_ts, params, state) "
+                "VALUES (?, ?, ?, ?, 'pending')",
+                (time.time(), start_ts, ready_ts, json.dumps(params, sort_keys=True)))
+            return int(cur.lastrowid)
+
+    def pending_schedules(self) -> list[dict[str, Any]]:
+        return self._schedule_rows("WHERE state = 'pending' ORDER BY start_ts")
+
+    def recent_schedules(self, limit: int = 10) -> list[dict[str, Any]]:
+        return self._schedule_rows(
+            "WHERE state != 'pending' ORDER BY COALESCE(done_ts, start_ts) DESC LIMIT ?",
+            (limit,))
+
+    def finish_schedule(self, schedule_id: int, state: str,
+                        error: Optional[str] = None) -> bool:
+        """Move a pending schedule to a final state. False if it wasn't pending."""
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "UPDATE schedules SET state = ?, done_ts = ?, error = ? "
+                "WHERE id = ? AND state = 'pending'",
+                (state, time.time(), error, schedule_id))
+            return cur.rowcount == 1
 
     def recent(self, commands: int = 50, samples: int = 100) -> dict[str, list]:
         with self._lock:

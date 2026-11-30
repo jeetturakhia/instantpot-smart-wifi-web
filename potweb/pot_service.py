@@ -15,8 +15,12 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
+
+from . import scheduler
+from .scheduler import ScheduleError
 
 log = logging.getLogger("potweb")
 
@@ -176,18 +180,17 @@ class StubBackend:
     def set_sound(self, enabled: bool):
         self.state["is_muted"] = not enabled
 
-    def start_preset(self, preset, adjust, pressure, cook_time, keep_warm,
-                     delay_time):
-        self.state.update(command_type="execute" if delay_time is None
-                          else "delayed_execute", preset=preset, adjust=adjust,
+    def start_preset(self, preset, adjust, pressure, cook_time, keep_warm):
+        self.state.update(command_type="execute", preset=preset, adjust=adjust,
                           pressure=pressure, cook_time=cook_time,
-                          pressure_time=cook_time, delay_time=delay_time or 0,
-                          below_temp=60)
+                          pressure_time=cook_time, below_temp=60)
 
 
 class PotService:
-    def __init__(self, backend, db, poll_seconds: float = 3.0):
+    def __init__(self, backend, db, poll_seconds: float = 3.0,
+                 clock: Callable[[], datetime] = lambda: datetime.now().astimezone()):
         self.backend = backend
+        self.clock = clock
         self.db = db
         self.poll_seconds = poll_seconds
         self.snapshot = Snapshot()
@@ -207,6 +210,10 @@ class PotService:
     def _run(self):
         while not self._stop.is_set():
             self.refresh()
+            try:
+                self.run_due_schedules()
+            except Exception:  # never let a scheduling bug stop polling
+                log.exception("Scheduled start check failed")
             self._stop.wait(self.poll_seconds)
 
     def refresh(self) -> Snapshot:
@@ -247,18 +254,95 @@ class PotService:
         return self._command("unmute" if enabled else "mute", {},
                              lambda: self.backend.set_sound(enabled))
 
-    def start_preset(self, preset: str, cook_time: int, pressure: str = "high",
-                     adjust: str = "normal", keep_warm: bool = False,
-                     delay_time: Optional[int] = None):
+    @staticmethod
+    def _preset_params(preset: str, cook_time: int, pressure: str, adjust: str,
+                       keep_warm: bool) -> dict[str, Any]:
         if preset not in PRESETS:
             raise PotError(f"Unknown preset {preset!r}.")
         if pressure not in PRESSURES or adjust not in ADJUSTS:
             raise PotError("Unknown pressure or adjust value.")
         if not 0 <= cook_time <= 24 * 60:
             raise PotError("Cook time must be between 0 and 1440 minutes.")
-        if delay_time is not None and not 0 < delay_time <= 24 * 60:
-            raise PotError("Delay must be between 1 and 1440 minutes.")
-        params = dict(preset=preset, cook_time=cook_time, pressure=pressure,
-                      adjust=adjust, keep_warm=keep_warm, delay_time=delay_time)
+        return dict(preset=preset, cook_time=cook_time, pressure=pressure,
+                    adjust=adjust, keep_warm=bool(keep_warm))
+
+    def start_preset(self, preset: str, cook_time: int, pressure: str = "high",
+                     adjust: str = "normal", keep_warm: bool = False):
+        # The pot's own delay field is never used: it is a time of day on the
+        # pot's clock. Delayed starts go through schedule_start() instead.
+        params = self._preset_params(preset, cook_time, pressure, adjust, keep_warm)
         return self._command("preset", params,
                              lambda: self.backend.start_preset(**params))
+
+    # -- scheduled starts (server clock, not the pot's) ---------------------
+    def schedule_start(self, *, preset: str, cook_time: int, pressure: str = "high",
+                       adjust: str = "normal", keep_warm: bool = False,
+                       mode: str = "in", start_in: Optional[int] = None,
+                       ready_at: Optional[str] = None,
+                       preheat: Optional[int] = None) -> dict[str, Any]:
+        params = self._preset_params(preset, cook_time, pressure, adjust, keep_warm)
+        if preheat is None:
+            preheat = scheduler.default_preheat(preset)
+        try:
+            start, ready = scheduler.plan(now=self.clock(), mode=mode,
+                                          cook_time=cook_time, preheat=preheat,
+                                          start_in=start_in, ready_at=ready_at)
+        except ScheduleError as exc:
+            raise PotError(str(exc)) from None
+        if self.db.pending_schedules():
+            raise PotError("A start is already scheduled. Cancel it first.")
+        params = dict(params, mode=mode, preheat=preheat)
+        schedule_id = self.db.add_schedule(start.timestamp(), ready.timestamp(), params)
+        self.db.record_command("schedule", dict(params, id=schedule_id,
+                               start=start.isoformat(timespec="minutes")), ok=True)
+        log.info("Scheduled %s for %s", preset, start.isoformat(timespec="minutes"))
+        return {"id": schedule_id, "start_ts": start.timestamp(),
+                "ready_ts": ready.timestamp(), "params": params, "state": "pending"}
+
+    def cancel_schedule(self, schedule_id: int) -> bool:
+        ok = self.db.finish_schedule(schedule_id, "cancelled")
+        if ok:
+            self.db.record_command("cancel schedule", {"id": schedule_id}, ok=True)
+        return ok
+
+    def schedules(self) -> dict[str, Any]:
+        return {"pending": self.db.pending_schedules(),
+                "recent": self.db.recent_schedules(),
+                "now": self.clock().timestamp()}
+
+    def run_due_schedules(self):
+        """Send any scheduled start that is due.
+
+        A start is only sent when the latest status reading succeeded and shows
+        the pot idle, so a retry can never start the pot twice. If the pot
+        can't be reached, the start keeps retrying until the grace period ends,
+        then it's marked missed.
+        """
+        now = self.clock().timestamp()
+        for item in self.db.pending_schedules():
+            if item["start_ts"] > now:
+                break
+            late = now - item["start_ts"]
+            if late > scheduler.GRACE.total_seconds():
+                reason = (
+                    f"Nothing was sent: the server couldn't reach the pot within "
+                    f"{int(scheduler.GRACE.total_seconds() // 60)} minutes of the "
+                    "start time (was the server off or asleep?).")
+                self.db.finish_schedule(item["id"], "missed", reason)
+                continue
+            snap = self.snapshot
+            if not snap.ok:
+                continue  # wait for a good status reading
+            if snap.status.get("command_type") != "standby":
+                self.db.finish_schedule(item["id"], "failed",
+                                        "The pot wasn't idle at the start time, so "
+                                        "nothing new was sent. Check the pot.")
+                continue
+            p = item["params"]
+            try:
+                self.start_preset(p["preset"], p["cook_time"], p["pressure"],
+                                  p["adjust"], p["keep_warm"])
+            except PotError as exc:
+                log.warning("Scheduled start %s failed, will retry: %s", item["id"], exc)
+                continue
+            self.db.finish_schedule(item["id"], "started")
