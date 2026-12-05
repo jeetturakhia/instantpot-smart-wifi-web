@@ -1,13 +1,16 @@
-# systemd unit for running the Instant Pot web page on a Raspberry Pi.
+# systemd unit TEMPLATE for running the Instant Pot web page on a Raspberry Pi.
 #
-# Install (as the "pi" user, adjust paths if yours differ):
-#   sudo cp deploy/instantpot-web.service /etc/systemd/system/
-#   sudo systemctl daemon-reload
-#   sudo systemctl enable --now instantpot-web
-#   journalctl -u instantpot-web -f      # follow the log
+# You normally don't edit or copy this file by hand. deploy/install-pi.sh
+# fills in the @...@ placeholders with your username, home folder, repo folder
+# and port, and installs the result as /etc/systemd/system/instantpot-web.service.
 #
-# User must be the same account that ran "instantpot-local provision", because
-# the saved local key lives in that user's ~/.config/instantpot-local/.
+# The User= account must be the one that holds the pot's local key in
+# ~/.config/instantpot-local/credentials.json.
+#
+# Useful commands once it's installed:
+#   sudo systemctl status instantpot-web     # is it running?
+#   sudo systemctl restart instantpot-web    # after an update
+#   journalctl -u instantpot-web -f          # follow the log (Ctrl+C to stop)
 
 [Unit]
 Description=Instant Pot local web control
@@ -16,17 +19,16 @@ After=network-online.target
 
 [Service]
 Type=simple
-User=pi
-WorkingDirectory=/home/pi/instantpot/web
-ExecStart=/home/pi/instantpot/web/.venv/bin/python -m potweb --port 8080
+User=@USER@
+WorkingDirectory=@APP_DIR@
+ExecStart=@APP_DIR@/.venv/bin/python -m potweb --port @PORT@
 Restart=on-failure
 RestartSec=10
-# Light hardening; the server only needs its own data and config folders.
+# Light hardening; the server only needs to write its own data folder.
 NoNewPrivileges=true
 ProtectSystem=strict
-# This folder must exist before the service starts:
-#   mkdir -p /home/pi/.local/share/instantpot-web
-ReadWritePaths=/home/pi/.local/share/instantpot-web
+# install-pi.sh creates this folder before starting the service.
+ReadWritePaths=@HOME@/.local/share/instantpot-web
 PrivateTmp=true
 
 [Install]
